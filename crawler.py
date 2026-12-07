@@ -15,7 +15,7 @@ SHEET_URL = "https://docs.google.com/spreadsheets/d/1pfQieg0RVackMRtOOf_T12SESEN
 WORKSHEET_NAME = "評議資料庫"
 QUEUE_WORKSHEET_NAME = "爬蟲任務"
 CONFIG_WORKSHEET_NAME = "系統設定"
-MAX_PAGES_PER_KEYWORD = 5  # 每次最多抓取前 5 頁（約 50 件最新決定書），確保 1 分鐘內完成
+MAX_PAGES_PER_KEYWORD = 5
 
 KEYWORD_CATEGORIES = {
     "醫療與手術": [
@@ -108,6 +108,10 @@ def get_category_name(keyword):
             return cat
     return "自訂查詢"
 
+def parse_pdf_bytes(pdf_bytes):
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    return "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
+
 def extract_pdf_fast(context, page, link):
     full_text = ""
     pdf_url = ""
@@ -116,21 +120,37 @@ def extract_pdf_fast(context, page, link):
         if href and not href.startswith("javascript:") and not href.startswith("#"):
             pdf_url = href if href.startswith("http") else f"https://ods.foi.org.tw/{href.lstrip('/')}"
             response = context.request.get(pdf_url, timeout=15000)
-            if response.status == 200:
-                reader = PdfReader(io.BytesIO(response.body()))
-                full_text = "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
-                return pdf_url, full_text
+            if response.status == 200 and b"%PDF" in response.body()[:20]:
+                return pdf_url, parse_pdf_bytes(response.body())
 
-        # 若為 PostBack 觸發下載，改用 expect_download 直接攔截 PDF 檔案流（0 秒等待網頁渲染）
-        with page.expect_download(timeout=12000) as download_info:
-            link.click()
-        download = download_info.value
-        pdf_url = download.url or "https://ods.foi.org.tw/"
-        temp_path = download.path()
-        if temp_path and os.path.exists(temp_path):
-            with open(temp_path, "rb") as f:
-                reader = PdfReader(io.BytesIO(f.read()))
-                full_text = "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
+        # 雙軌監聽：同時捕捉「直接下載」或「新分頁開啟 PDF」
+        downloaded_files = []
+        new_pages = []
+        page.on("download", lambda d: downloaded_files.append(d))
+        context.on("page", lambda p: new_pages.append(p))
+
+        link.click(force=True)
+        for _ in range(20):
+            if downloaded_files or new_pages:
+                break
+            time.sleep(0.5)
+
+        if downloaded_files:
+            dl = downloaded_files[0]
+            pdf_url = dl.url or "https://ods.foi.org.tw/"
+            temp_path = dl.path()
+            if temp_path and os.path.exists(temp_path):
+                with open(temp_path, "rb") as f:
+                    full_text = parse_pdf_bytes(f.read())
+        elif new_pages:
+            np = new_pages[0]
+            np.wait_for_load_state("domcontentloaded", timeout=10000)
+            pdf_url = np.url
+            if pdf_url and pdf_url.startswith("http"):
+                resp = context.request.get(pdf_url, timeout=15000)
+                if resp.status == 200 and b"%PDF" in resp.body()[:20]:
+                    full_text = parse_pdf_bytes(resp.body())
+            np.close()
     except Exception as e:
         print(f"    ⚠️ 擷取 PDF 略過: {e}")
     return pdf_url or "https://ods.foi.org.tw/", full_text
@@ -180,6 +200,7 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
 
         current_page = 1
         added_count = 0
+        updated_count = 0
 
         while current_page <= MAX_PAGES_PER_KEYWORD:
             row_count = page.locator("table tr").count()
@@ -202,8 +223,10 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
 
                         if case_title in case_map and not case_map[case_title]["has_text"]:
                             target_row = case_map[case_title]["row_idx"]
-                            sheet.update(values=[[pdf_url, full_text[:30000]]], range_name=f"D{target_row}:E{target_row}")
-                            case_map[case_title]["has_text"] = bool(full_text)
+                            if full_text:
+                                sheet.update(values=[[pdf_url, full_text[:30000]]], range_name=f"D{target_row}:E{target_row}")
+                                case_map[case_title]["has_text"] = True
+                                updated_count += 1
                         else:
                             page_batch.append([
                                 f"{category_name}、{keyword}",
@@ -215,7 +238,7 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
                             case_map[case_title] = {"row_idx": -1, "has_text": bool(full_text)}
                             added_count += 1
 
-                        time.sleep(0.5)
+                        time.sleep(0.3)
 
             if page_batch:
                 sheet.append_rows(page_batch, value_input_option="USER_ENTERED")
@@ -231,7 +254,7 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
                 break
 
         browser.close()
-        print(f"關鍵字「{keyword}」抓取完成，共新增 {added_count} 筆。")
+        print(f"關鍵字「{keyword}」抓取完成，新增 {added_count} 筆、補齊缺漏 {updated_count} 筆。")
 
 def process_line_queue_tasks(ss):
     try:
