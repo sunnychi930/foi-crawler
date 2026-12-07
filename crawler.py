@@ -15,6 +15,7 @@ SHEET_URL = "https://docs.google.com/spreadsheets/d/1pfQieg0RVackMRtOOf_T12SESEN
 WORKSHEET_NAME = "評議資料庫"
 QUEUE_WORKSHEET_NAME = "爬蟲任務"
 CONFIG_WORKSHEET_NAME = "系統設定"
+MAX_PAGES_PER_KEYWORD = 5  # 每次最多抓取前 5 頁（約 50 件最新決定書），確保 1 分鐘內完成
 
 KEYWORD_CATEGORIES = {
     "醫療與手術": [
@@ -81,7 +82,7 @@ def load_cloud_progress(ss):
 def save_cloud_progress(cfg, next_idx, custom_kws):
     total_len = len(ALL_KEYWORDS) + len(custom_kws)
     safe_idx = next_idx % total_len if total_len > 0 else 0
-    cfg.update("B2:C2", [[str(safe_idx), ",".join(custom_kws)]])
+    cfg.update(values=[[str(safe_idx), ",".join(custom_kws)]], range_name="B2:C2")
 
 def register_custom_keyword_cloud(ss, new_kw):
     cfg, next_idx, custom_kws = load_cloud_progress(ss)
@@ -107,27 +108,32 @@ def get_category_name(keyword):
             return cat
     return "自訂查詢"
 
-def extract_pdf_from_link(context, link):
+def extract_pdf_fast(context, page, link):
     full_text = ""
     pdf_url = ""
     try:
-        with context.expect_page(timeout=10000) as new_page_info:
-            link.click()
-        pdf_page = new_page_info.value
-        pdf_page.wait_for_load_state("domcontentloaded", timeout=10000)
-        pdf_url = pdf_page.url
-        pdf_page.close()
-
-        if pdf_url and pdf_url != "about:blank":
-            response = context.request.get(pdf_url)
+        href = link.get_attribute("href") or ""
+        if href and not href.startswith("javascript:") and not href.startswith("#"):
+            pdf_url = href if href.startswith("http") else f"https://ods.foi.org.tw/{href.lstrip('/')}"
+            response = context.request.get(pdf_url, timeout=15000)
             if response.status == 200:
-                pdf_bytes = response.body()
-                reader = PdfReader(io.BytesIO(pdf_bytes))
-                extracted_pages = [p.extract_text() or "" for p in reader.pages]
-                full_text = "\n".join(extracted_pages).strip()
+                reader = PdfReader(io.BytesIO(response.body()))
+                full_text = "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
+                return pdf_url, full_text
+
+        # 若為 PostBack 觸發下載，改用 expect_download 直接攔截 PDF 檔案流（0 秒等待網頁渲染）
+        with page.expect_download(timeout=12000) as download_info:
+            link.click()
+        download = download_info.value
+        pdf_url = download.url or "https://ods.foi.org.tw/"
+        temp_path = download.path()
+        if temp_path and os.path.exists(temp_path):
+            with open(temp_path, "rb") as f:
+                reader = PdfReader(io.BytesIO(f.read()))
+                full_text = "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
     except Exception as e:
-        print(f"    ⚠️ 擷取 PDF 異常: {e}")
-    return pdf_url, full_text
+        print(f"    ⚠️ 擷取 PDF 略過: {e}")
+    return pdf_url or "https://ods.foi.org.tw/", full_text
 
 def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
     sheet = ss.worksheet(WORKSHEET_NAME)
@@ -145,9 +151,8 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
     print(f"開始雲端抓取【{category_name}】關鍵字：「{keyword}」（民國 {start_year}~{end_year} 年）...")
 
     with sync_playwright() as p:
-        # 雲端 Linux 虛擬機使用完整 Chromium 搭配 --no-sandbox 確保正常開啟分頁與 PDF
         browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        context = browser.new_context(accept_downloads=False)
+        context = browser.new_context(accept_downloads=True)
         page = context.new_page()
 
         page.goto(target_url, timeout=60000)
@@ -171,12 +176,12 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
             page.wait_for_selector("table:has-text('評字'), :text('查無')", timeout=30000)
         except Exception:
             pass
-        time.sleep(2)
+        time.sleep(1.5)
 
         current_page = 1
         added_count = 0
 
-        while True:
+        while current_page <= MAX_PAGES_PER_KEYWORD:
             row_count = page.locator("table tr").count()
             page_batch = []
 
@@ -193,11 +198,11 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
                         if case_title in case_map and case_map[case_title]["has_text"]:
                             continue
 
-                        pdf_url, full_text = extract_pdf_from_link(context, link)
+                        pdf_url, full_text = extract_pdf_fast(context, page, link)
 
                         if case_title in case_map and not case_map[case_title]["has_text"]:
                             target_row = case_map[case_title]["row_idx"]
-                            sheet.update(f"D{target_row}:E{target_row}", [[pdf_url, full_text[:30000]]])
+                            sheet.update(values=[[pdf_url, full_text[:30000]]], range_name=f"D{target_row}:E{target_row}")
                             case_map[case_title]["has_text"] = bool(full_text)
                         else:
                             page_batch.append([
@@ -210,18 +215,18 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
                             case_map[case_title] = {"row_idx": -1, "has_text": bool(full_text)}
                             added_count += 1
 
-                        time.sleep(1.5)
+                        time.sleep(0.5)
 
             if page_batch:
                 sheet.append_rows(page_batch, value_input_option="USER_ENTERED")
                 print(f"  第 {current_page} 頁寫入 {len(page_batch)} 筆新資料")
 
             next_btn = page.locator("#cph_content_hlNextD")
-            if next_btn.count() > 0 and next_btn.is_visible() and next_btn.is_enabled():
+            if current_page < MAX_PAGES_PER_KEYWORD and next_btn.count() > 0 and next_btn.is_visible() and next_btn.is_enabled():
                 current_page += 1
                 next_btn.click()
                 page.wait_for_load_state("networkidle")
-                time.sleep(2.5)
+                time.sleep(1.5)
             else:
                 break
 
@@ -244,12 +249,12 @@ def process_line_queue_tasks(ss):
 
         if kw and status == "待抓取":
             print(f"🔔 雲端偵測到 LINE 新任務：「{kw}」")
-            q_sheet.update(f"D{idx}", [["抓取中"]])
+            q_sheet.update(values=[["抓取中"]], range_name=f"D{idx}")
             start_y, end_y = parse_year_range(year_range)
             scrape_and_push_to_sheets(ss, keyword=kw, start_year=start_y, end_year=end_y)
             register_custom_keyword_cloud(ss, kw)
             done_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            q_sheet.update(f"D{idx}:E{idx}", [["已完成", done_time]])
+            q_sheet.update(values=[["已完成", done_time]], range_name=f"D{idx}:E{idx}")
             has_processed = True
 
     return has_processed
@@ -260,10 +265,8 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
 
     if mode == "--queue-only":
-        # 由 LINE 立即喚醒執行：專心處理「爬蟲任務」裡的新關鍵字
         process_line_queue_tasks(ss)
     else:
-        # 每日零點例行更新：先處理待抓佇列，再推進 3 個日常輪巡關鍵字
         process_line_queue_tasks(ss)
         cfg, start_idx, custom_kws = load_cloud_progress(ss)
         combined = list(ALL_KEYWORDS) + [k for k in custom_kws if k not in ALL_KEYWORDS]
@@ -271,5 +274,5 @@ if __name__ == "__main__":
         for step in range(batch_size):
             idx = (start_idx + step) % len(combined)
             scrape_and_push_to_sheets(ss, keyword=combined[idx], start_year="113", end_year="115")
-            time.sleep(2)
+            time.sleep(1.5)
         save_cloud_progress(cfg, start_idx + batch_size, custom_kws)
