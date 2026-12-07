@@ -1,0 +1,38 @@
+name: FOI Cloud Crawler
+
+on:
+  schedule:
+    # 每天 UTC 16:00（即台灣時間凌晨 00:00）執行一次例行更新
+    - cron: '0 16 * * *'
+  repository_dispatch:
+    # 接收來自 Google Apps Script（LINE 新關鍵字）的即時觸發訊號
+    types: [line_new_keyword]
+  workflow_dispatch:
+
+jobs:
+  run-crawler:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies and Chromium
+        run: |
+          pip install gspread google-auth pypdf playwright
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Run Cloud Crawler
+        env:
+          GOOGLE_KEY_JSON: ${{ secrets.GOOGLE_KEY_JSON }}
+        run: |
+          if [ "${{ github.event_name }}" == "repository_dispatch" ]; then
+            python crawler.py --queue-only
+          else
+            python crawler.py daily
+          fi
