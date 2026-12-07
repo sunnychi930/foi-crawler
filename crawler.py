@@ -15,7 +15,7 @@ SHEET_URL = "https://docs.google.com/spreadsheets/d/1pfQieg0RVackMRtOOf_T12SESEN
 WORKSHEET_NAME = "評議資料庫"
 QUEUE_WORKSHEET_NAME = "爬蟲任務"
 CONFIG_WORKSHEET_NAME = "系統設定"
-MAX_PAGES_PER_KEYWORD = 5
+MAX_PAGES_PER_KEYWORD = 10  # 提高至 10 頁（涵蓋第 6 頁編號 54~66 的缺漏案件）
 
 KEYWORD_CATEGORIES = {
     "醫療與手術": [
@@ -90,7 +90,6 @@ def register_custom_keyword_cloud(ss, new_kw):
     if kw_clean and kw_clean not in ALL_KEYWORDS and kw_clean not in custom_kws:
         custom_kws.append(kw_clean)
         save_cloud_progress(cfg, next_idx, custom_kws)
-        print(f"📌 已將新關鍵字「{kw_clean}」永久加入雲端定期追蹤清單")
 
 def parse_year_range(year_str):
     if not year_str:
@@ -117,42 +116,36 @@ def extract_pdf_fast(context, page, link):
     pdf_url = ""
     try:
         href = link.get_attribute("href") or ""
+        onclick = link.get_attribute("onclick") or ""
+
+        # 1. 優先從 href 或 onclick 萃取出真實下載網址（例如 download.aspx?id=...）
+        candidate_url = ""
         if href and not href.startswith("javascript:") and not href.startswith("#"):
-            pdf_url = href if href.startswith("http") else f"https://ods.foi.org.tw/{href.lstrip('/')}"
+            candidate_url = href
+        else:
+            m = re.search(r"['\"]([^'\"]*(?:download|pdf|file)[^'\"]*)['\"]", onclick, re.IGNORECASE)
+            if m:
+                candidate_url = m.group(1)
+
+        if candidate_url:
+            pdf_url = candidate_url if candidate_url.startswith("http") else f"https://ods.foi.org.tw/{candidate_url.lstrip('/')}"
             response = context.request.get(pdf_url, timeout=15000)
-            if response.status == 200 and b"%PDF" in response.body()[:20]:
-                return pdf_url, parse_pdf_bytes(response.body())
+            if response.status == 200:
+                body = response.body()
+                if b"%PDF" in body[:50]:
+                    return pdf_url, parse_pdf_bytes(body)
 
-        # 雙軌監聽：同時捕捉「直接下載」或「新分頁開啟 PDF」
-        downloaded_files = []
-        new_pages = []
-        page.on("download", lambda d: downloaded_files.append(d))
-        context.on("page", lambda p: new_pages.append(p))
-
-        link.click(force=True)
-        for _ in range(20):
-            if downloaded_files or new_pages:
-                break
-            time.sleep(0.5)
-
-        if downloaded_files:
-            dl = downloaded_files[0]
-            pdf_url = dl.url or "https://ods.foi.org.tw/"
-            temp_path = dl.path()
-            if temp_path and os.path.exists(temp_path):
-                with open(temp_path, "rb") as f:
-                    full_text = parse_pdf_bytes(f.read())
-        elif new_pages:
-            np = new_pages[0]
-            np.wait_for_load_state("domcontentloaded", timeout=10000)
-            pdf_url = np.url
-            if pdf_url and pdf_url.startswith("http"):
-                resp = context.request.get(pdf_url, timeout=15000)
-                if resp.status == 200 and b"%PDF" in resp.body()[:20]:
-                    full_text = parse_pdf_bytes(resp.body())
-            np.close()
+        # 2. 若需點擊觸發 PostBack，使用 expect_download 精準接住檔案
+        with page.expect_download(timeout=12000) as download_info:
+            link.click(force=True)
+        dl = download_info.value
+        pdf_url = dl.url or pdf_url or "https://ods.foi.org.tw/"
+        temp_path = dl.path()
+        if temp_path and os.path.exists(temp_path):
+            with open(temp_path, "rb") as f:
+                full_text = parse_pdf_bytes(f.read())
     except Exception as e:
-        print(f"    ⚠️ 擷取 PDF 略過: {e}")
+        print(f"    ⚠️ 擷取 PDF 失敗 ({pdf_url}): {e}")
     return pdf_url or "https://ods.foi.org.tw/", full_text
 
 def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
@@ -227,6 +220,7 @@ def scrape_and_push_to_sheets(ss, keyword, start_year="113", end_year="115"):
                                 sheet.update(values=[[pdf_url, full_text[:30000]]], range_name=f"D{target_row}:E{target_row}")
                                 case_map[case_title]["has_text"] = True
                                 updated_count += 1
+                                print(f"    ✅ 成功補齊第 {target_row} 列：{case_title}")
                         else:
                             page_batch.append([
                                 f"{category_name}、{keyword}",
