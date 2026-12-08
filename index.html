@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>冠群保經｜金融評議中心實務判例查詢平台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Noto Sans TC', sans-serif; background-color: #F4F6F8; color: #1E293B; }
+    .pill-active { background-color: #1E8E5A !important; color: #FFFFFF !important; border-color: #1E8E5A !important; }
+    .modal-backdrop { background-color: rgba(15, 23, 42, 0.55); backdrop-filter: blur(2px); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">冠群保經｜金融評議中心實務判例查詢平台</h1>
+          <span id="viewBadge" class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            客戶簡報視角（精簡重點）
+          </span>
+        </div>
+        <p id="subStatsText" class="text-xs sm:text-sm text-slate-500 mt-1">
+          正在連線雲端試算表同步最新評議決定書資料庫...
+        </p>
+      </div>
+
+      <!-- 右上角視角切換與雲端更新按鈕 -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <button id="btnClientMode" onclick="setViewMode('client')" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-emerald-600 text-white shadow-sm transition">
+            客戶端視角
+          </button>
+          <button id="btnAdvisorMode" onclick="setViewMode('advisor')" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition">
+            業務顧問視角（含完整爭點）
+          </button>
+        </div>
+        <button onclick="triggerCloudCrawl(true)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 shadow-sm transition">
+          🌐 強制上網抓取
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主內容區 -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+
+    <!-- 多條件控制面板 -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+        <!-- 關鍵字搜尋框 -->
+        <div class="md:col-span-5">
+          <label class="block text-xs font-bold text-slate-500 mb-1.5">關鍵字 / 爭點搜尋（支援即時篩選與雲端抓取）</label>
+          <div class="relative">
+            <input id="searchInput" type="text" placeholder="輸入例如：白內障、227、手術定義、告知義務..." oninput="applyFilters()"
+              class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
+            <button onclick="clearSearch()" id="btnClear" class="hidden absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-700 font-bold">清除</button>
+          </div>
+        </div>
+
+        <!-- 評議結果切換按鈕 -->
+        <div class="md:col-span-4">
+          <label class="block text-xs font-bold text-slate-500 mb-1.5">評議結果篩選</label>
+          <div class="grid grid-cols-3 rounded-xl border border-slate-300 overflow-hidden bg-slate-50">
+            <button id="resAll" onclick="setResultFilter('ALL')" class="py-2.5 text-xs sm:text-sm font-bold bg-slate-900 text-white transition">全部案件</button>
+            <button id="resWin" onclick="setResultFilter('WIN')" class="py-2.5 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition">申請人勝/部分</button>
+            <button id="resLose" onclick="setResultFilter('LOSE')" class="py-2.5 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition">業者勝</button>
+          </div>
+        </div>
+
+        <!-- 爭議分類下拉 -->
+        <div class="md:col-span-3">
+          <label class="block text-xs font-bold text-slate-500 mb-1.5">爭議類型分類</label>
+          <select id="categorySelect" onchange="onCategoryChange()" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="ALL">全部分類（51+ 核心關鍵字）</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 常用與自訂關鍵字快選列 -->
+      <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap" id="keywordPillsContainer">
+          <span class="text-xs font-bold text-slate-400">常用關鍵字：</span>
+        </div>
+        <div class="text-xs font-bold text-slate-500 shrink-0" id="liveSummaryBadge">
+          符合 0 件 ｜ 申請人勝率 --%
+        </div>
+      </div>
+    </section>
+
+    <!-- 雙欄判例排行榜 -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- 左欄：申請人勝訴 / 部分有理由 -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div class="bg-[#0F291E] text-white px-5 py-4 flex items-center justify-between">
+          <div>
+            <h2 class="text-base sm:text-lg font-black flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              申請人勝訴 / 部分有理由 實務判例
+            </h2>
+            <p class="text-xs text-emerald-200/80 mt-0.5">保戶爭取理賠成功關鍵（點擊卡片查看 AI 爭點分析）</p>
+          </div>
+          <span id="winCountBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-800/80 text-emerald-200 border border-emerald-600/50">
+            0 件符合
+          </span>
+        </div>
+        <div id="winListContainer" class="divide-y divide-slate-100 flex-1">
+          <div class="p-8 text-center text-sm text-slate-400">載入判例資料中...</div>
+        </div>
+      </div>
+
+      <!-- 右欄：保險公司勝訴（業者勝） -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div class="bg-[#12263A] text-white px-5 py-4 flex items-center justify-between">
+          <div>
+            <h2 class="text-base sm:text-lg font-black flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>
+              保險公司勝訴（業者勝）代表判例
+            </h2>
+            <p class="text-xs text-sky-200/80 mt-0.5">常見拒賠與契約條款抗辯實務（點擊查看判斷理由）</p>
+          </div>
+          <span id="loseCountBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-sky-900/80 text-sky-200 border border-sky-700/50">
+            0 件符合
+          </span>
+        </div>
+        <div id="loseListContainer" class="divide-y divide-slate-100 flex-1">
+          <div class="p-8 text-center text-sm text-slate-400">載入判例資料中...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 查無資料時的雲端抓取引導區塊 -->
+    <section id="emptyCrawlBanner" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+      <p class="text-base font-bold text-amber-900" id="emptyCrawlText">資料庫目前尚未收錄此關鍵字</p>
+      <p class="text-xs text-amber-700">點擊下方按鈕即可立即喚醒雲端爬蟲前往金融消費評議中心抓取近三年決定書並自動進行 AI 摘要。</p>
+      <button onclick="triggerCloudCrawl(false)" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition">
+        🌐 立即雲端抓取此關鍵字
+      </button>
+    </section>
+
+  </main>
+
+  <!-- 判例詳情彈出視窗（Modal） -->
+  <div id="detailModal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" onclick="closeModal(event)">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-200" onclick="event.stopPropagation()">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white">
+        <div class="flex items-center gap-2">
+          <span id="modalResultTag" class="px-2.5 py-0.5 rounded-md text-xs font-black"></span>
+          <span id="modalCaseNo" class="text-xs font-bold text-slate-500"></span>
+        </div>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">✕</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <h3 id="modalTitle" class="text-lg sm:text-xl font-black text-slate-900 leading-snug"></h3>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-xs">
+          <div><span class="text-slate-400 block">請求金額</span><span id="modalAmount" class="font-bold text-slate-800 text-sm"></span></div>
+          <div><span class="text-slate-400 block">決定日期</span><span id="modalDate" class="font-bold text-slate-800 text-sm"></span></div>
+          <div class="col-span-2 sm:col-span-1"><span class="text-slate-400 block">爭議類型</span><span id="modalDispute" class="font-bold text-slate-800 text-sm"></span></div>
+        </div>
+        <div>
+          <h4 class="text-xs font-bold text-emerald-700 uppercase tracking-wider mb-1">核心判斷理由摘要</h4>
+          <p id="modalReason" class="text-sm text-slate-700 bg-emerald-50/50 border border-emerald-100 rounded-xl p-3.5 leading-relaxed"></p>
+        </div>
+        <div id="modalAdvisorSection">
+          <h4 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">AI 深度案情與判斷關鍵</h4>
+          <pre id="modalDetailPoints" class="whitespace-pre-wrap font-sans text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-4 leading-relaxed"></pre>
+        </div>
+      </div>
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-3">
+        <a id="modalPdfLink" href="#" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition">
+          📄 開啟評議書原文 PDF
+        </a>
+        <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100">
+          關閉視窗
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycby5oVsabla7Sho9uaHd1IgDyyPaf12ZvIuXFt3bH_lVSYL9RGU9DR5sGIkIIIcD49Q6aw/exec";
+
+    let allCases = [];
+    let categoriesMap = {};
+    let customKeywords = [];
+    let viewMode = "client";
+    let resultFilter = "ALL";
+    let activePillKeyword = "";
+
+    async function initApp() {
+      try {
+        const res = await fetch(`${GAS_WEBAPP_URL}?action=list`);
+        const json = await res.json();
+        if (json.status !== "ok") throw new Error(json.message || "讀取失敗");
+
+        allCases = json.cases || [];
+        categoriesMap = json.categories || {};
+        customKeywords = json.customKeywords || [];
+
+        const validCount = allCases.filter(c => c.result !== "不受理").length;
+        document.getElementById("subStatsText").textContent =
+          `涵蓋 ${Object.keys(categoriesMap).length} 大爭議分類・累計收錄 ${allCases.length} 件決定書（實體評議 ${validCount} 件）・最後同步：${json.updatedAt}`;
+
+        renderCategoryDropdown();
+        renderKeywordPills();
+        applyFilters();
+      } catch (err) {
+        document.getElementById("subStatsText").textContent = `連線失敗：${err.message}（請確認 Apps Script 已部署為「所有人」可存取）`;
+      }
+    }
+
+    function renderCategoryDropdown() {
+      const sel = document.getElementById("categorySelect");
+      Object.keys(categoriesMap).forEach(cat => {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = `${cat}（${categoriesMap[cat].length} 項）`;
+        sel.appendChild(opt);
+      });
+      if (customKeywords.length > 0) {
+        const opt = document.createElement("option");
+        opt.value = "CUSTOM";
+        opt.textContent = `⭐ 自訂追蹤關鍵字（${customKeywords.length} 項）`;
+        sel.appendChild(opt);
+      }
+    }
+
+    function renderKeywordPills() {
+      const container = document.getElementById("keywordPillsContainer");
+      const selCat = document.getElementById("categorySelect").value;
+      let list = [];
+
+      if (selCat === "ALL") {
+        list = [...customKeywords.slice(0, 5), "白內障", "人工水晶體", "門診手術", "227", "告知義務", "主力近因", "不當招攬"];
+        list = [...new Set(list)].slice(0, 10);
+      } else if (selCat === "CUSTOM") {
+        list = customKeywords;
+      } else {
+        list = categoriesMap[selCat] || [];
+      }
+
+      container.innerHTML = `<span class="text-xs font-bold text-slate-400">快速篩選：</span>`;
+      list.forEach(kw => {
+        const btn = document.createElement("button");
+        const isActive = activePillKeyword === kw;
+        btn.className = `px-3 py-1 rounded-lg text-xs font-bold border transition ${isActive ? "pill-active" : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200"}`;
+        btn.textContent = kw;
+        btn.onclick = () => {
+          if (activePillKeyword === kw) {
+            activePillKeyword = "";
+            document.getElementById("searchInput").value = "";
+          } else {
+            activePillKeyword = kw;
+            document.getElementById("searchInput").value = kw;
+          }
+          renderKeywordPills();
+          applyFilters();
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function onCategoryChange() {
+      activePillKeyword = "";
+      renderKeywordPills();
+      applyFilters();
+    }
+
+    function setViewMode(mode) {
+      viewMode = mode;
+      const btnC = document.getElementById("btnClientMode");
+      const btnA = document.getElementById("btnAdvisorMode");
+      const badge = document.getElementById("viewBadge");
+
+      if (mode === "client") {
+        btnC.className = "px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-emerald-600 text-white shadow-sm transition";
+        btnA.className = "px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition";
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 客戶簡報視角（精簡重點）`;
+      } else {
+        btnA.className = "px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-slate-900 text-white shadow-sm transition";
+        btnC.className = "px-3 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition";
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-700"></span> 業務顧問視角（含完整爭點與原文）`;
+      }
+      applyFilters();
+    }
+
+    function setResultFilter(rf) {
+      resultFilter = rf;
+      ["resAll", "resWin", "resLose"].forEach(id => {
+        document.getElementById(id).className = "py-2.5 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-100 transition";
+      });
+      const activeId = rf === "ALL" ? "resAll" : (rf === "WIN" ? "resWin" : "resLose");
+      document.getElementById(activeId).className = "py-2.5 text-xs sm:text-sm font-bold bg-slate-900 text-white transition";
+      applyFilters();
+    }
+
+    function clearSearch() {
+      document.getElementById("searchInput").value = "";
+      activePillKeyword = "";
+      renderKeywordPills();
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const selCat = document.getElementById("categorySelect").value;
+      document.getElementById("btnClear").classList.toggle("hidden", !q);
+
+      let filtered = allCases.filter(c => {
+        if (selCat !== "ALL") {
+          if (selCat === "CUSTOM") {
+            const hitCustom = customKeywords.some(ck => c.tags.toLowerCase().includes(ck.toLowerCase()));
+            if (!hitCustom) return false;
+          } else if (!c.tags.includes(selCat)) {
+            return false;
+          }
+        }
+        if (q) {
+          const hay = `${c.tags} ${c.summary} ${c.title} ${c.reason} ${c.caseNo}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const winCases = filtered.filter(c => c.result === "申請人勝" || c.result === "部分有理由");
+      const loseCases = filtered.filter(c => c.result === "業者勝");
+      const validTotal = winCases.length + loseCases.length;
+      const winRate = validTotal > 0 ? ((winCases.length / validTotal) * 100).toFixed(1) : "0.0";
+
+      document.getElementById("liveSummaryBadge").textContent =
+        `符合 ${filtered.length} 件（實體評議 ${validTotal} 件）｜ 申請人勝/部分佔比 ${winRate}%`;
+
+      document.getElementById("winCountBadge").textContent = `${winCases.length} 件符合`;
+      document.getElementById("loseCountBadge").textContent = `${loseCases.length} 件符合`;
+
+      const showWin = resultFilter === "ALL" || resultFilter === "WIN";
+      const showLose = resultFilter === "ALL" || resultFilter === "LOSE";
+
+      renderCaseList("winListContainer", showWin ? winCases.slice(0, 20) : [], "win");
+      renderCaseList("loseListContainer", showLose ? loseCases.slice(0, 20) : [], "lose");
+
+      const banner = document.getElementById("emptyCrawlBanner");
+      if (q && filtered.length === 0) {
+        banner.classList.remove("hidden");
+        document.getElementById("emptyCrawlText").textContent = `資料庫目前尚未收錄「${document.getElementById("searchInput").value.trim()}」相關決定書`;
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+
+    function renderCaseList(containerId, list, side) {
+      const box = document.getElementById(containerId);
+      if (list.length === 0) {
+        box.innerHTML = `<div class="p-8 text-center text-xs sm:text-sm text-slate-400">目前篩選條件下無此類別判例</div>`;
+        return;
+      }
+
+      box.innerHTML = list.map((item, idx) => {
+        const badgeBg = item.result === "申請人勝"
+          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+          : (item.result === "部分有理由" ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-slate-100 text-slate-700 border-slate-200");
+        const rankBg = side === "win" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700";
+
+        return `
+          <div onclick='openModal(${JSON.stringify(item).replace(/'/g, "&#39;")})'
+               class="p-4 sm:px-5 hover:bg-slate-50 cursor-pointer transition flex items-start justify-between gap-4">
+            <div class="flex items-start gap-3 min-w-0">
+              <span class="w-6 h-6 rounded-full ${rankBg} text-xs font-black flex items-center justify-center shrink-0 mt-0.5">${idx + 1}</span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap mb-1">
+                  <span class="px-2 py-0.5 rounded text-[11px] font-bold border ${badgeBg}">${item.result}</span>
+                  <span class="text-xs font-bold text-slate-400">${item.caseNo}</span>
+                  <span class="text-xs text-slate-400">・${item.date}</span>
+                </div>
+                <p class="text-sm sm:text-base font-bold text-slate-900 line-clamp-2">${item.title}</p>
+                ${viewMode === "advisor" ? `<p class="text-xs text-slate-500 mt-1 line-clamp-2">${item.reason}</p>` : ""}
+              </div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-sm font-black ${side === "win" ? "text-emerald-700" : "text-slate-700"}">${item.amount}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">${item.disputeType}</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function openModal(item) {
+      document.getElementById("modalCaseNo").textContent = item.caseNo;
+      document.getElementById("modalTitle").textContent = item.title;
+      document.getElementById("modalAmount").textContent = item.amount;
+      document.getElementById("modalDate").textContent = item.date || "未載明";
+      document.getElementById("modalDispute").textContent = item.disputeType;
+      document.getElementById("modalReason").textContent = item.reason;
+      document.getElementById("modalDetailPoints").textContent = item.detailPoints;
+      document.getElementById("modalPdfLink").href = item.pdfUrl;
+
+      const tag = document.getElementById("modalResultTag");
+      tag.textContent = item.result;
+      tag.className = item.result === "申請人勝"
+        ? "px-2.5 py-0.5 rounded-md text-xs font-black bg-emerald-100 text-emerald-800"
+        : (item.result === "部分有理由"
+          ? "px-2.5 py-0.5 rounded-md text-xs font-black bg-amber-100 text-amber-800"
+          : "px-2.5 py-0.5 rounded-md text-xs font-black bg-slate-200 text-slate-800");
+
+      document.getElementById("modalAdvisorSection").classList.toggle("hidden", viewMode === "client");
+      document.getElementById("detailModal").classList.remove("hidden");
+    }
+
+    function closeModal(e) {
+      if (!e || e.target.id === "detailModal") {
+        document.getElementById("detailModal").classList.add("hidden");
+      }
+    }
+
+    async function triggerCloudCrawl(force) {
+      const kw = document.getElementById("searchInput").value.trim() || prompt("請輸入要派發雲端爬蟲抓取的關鍵字（例如：白內障）：");
+      if (!kw) return;
+      try {
+        const res = await fetch(`${GAS_WEBAPP_URL}?action=crawl&keyword=${encodeURIComponent(kw)}&force=${force}`);
+        const json = await res.json();
+        if (json.status === "ok") {
+          alert(`🌐 已成功啟動雲端爬蟲抓取「${kw}」！\n約 2～3 分鐘後重新整理本網頁，即可看到最新決定書與 AI 摘要。`);
+        } else {
+          alert("觸發失敗：" + (json.message || "未知錯誤"));
+        }
+      } catch (err) {
+        alert("連線錯誤：" + err.message);
+      }
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
