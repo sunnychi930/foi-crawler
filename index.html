@@ -55,9 +55,9 @@
       <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
         <!-- 關鍵字搜尋框 -->
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-500 mb-1.5">關鍵字 / 爭點搜尋（支援即時篩選與雲端抓取）</label>
+          <label class="block text-xs font-bold text-slate-500 mb-1.5">關鍵字 / 爭點搜尋（支援完整決定書全文即時比對）</label>
           <div class="relative">
-            <input id="searchInput" type="text" placeholder="輸入例如：白內障、227、手術定義、告知義務..." oninput="applyFilters()"
+            <input id="searchInput" type="text" placeholder="輸入例如：胎記、白內障、227、手術定義、告知義務..." oninput="applyFilters()"
               class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
             <button onclick="clearSearch()" id="btnClear" class="hidden absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-700 font-bold">清除</button>
           </div>
@@ -85,7 +85,7 @@
       <!-- 常用與自訂關鍵字快選列 -->
       <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-center gap-2 flex-wrap" id="keywordPillsContainer">
-          <span class="text-xs font-bold text-slate-400">常用關鍵字：</span>
+          <span class="text-xs font-bold text-slate-400">快速篩選：</span>
         </div>
         <div class="text-xs font-bold text-slate-500 shrink-0" id="liveSummaryBadge">
           符合 0 件 ｜ 申請人勝率 --%
@@ -321,7 +321,7 @@
           }
         }
         if (q) {
-          const hay = `${c.tags} ${c.summary} ${c.title} ${c.reason} ${c.caseNo}`.toLowerCase();
+          const hay = `${c.tags} ${c.summary} ${c.title} ${c.reason} ${c.caseNo} ${c.fullText || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
